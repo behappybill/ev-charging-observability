@@ -1,0 +1,121 @@
+# 2단: 클러스터에 소수만 도는 gateway (Deployment)
+# 역할: 테일 샘플링, 카디널리티 정리, 백엔드별 전송, 디스크 기반 큐로 백엔드 장애 때 유실 방지.
+# 주의: 테일 샘플링은 한 트레이스의 스팬이 같은 gateway에 모여야 한다.
+#       replicas를 늘릴 때는 agent 쪽 exporter를 loadbalancing(traceID 기준)으로 바꿔야 한다. (docs/adr/0002 참고)
+apiVersion: opentelemetry.io/v1beta1
+kind: OpenTelemetryCollector
+metadata:
+  name: otel-gateway
+  namespace: observability
+spec:
+  mode: deployment
+  replicas: 1
+  serviceAccount: otel-collector
+  observability:
+    metrics:
+      enableMetrics: true
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 512Mi }
+  volumes:
+    - name: queue
+      emptyDir: {}   # 실습용. 운영에서는 PVC로 바꿔 파드 재시작에도 큐를 보존한다
+  volumeMounts:
+    - name: queue
+      mountPath: /var/lib/otelcol/queue
+  config:
+    extensions:
+      health_check:
+        endpoint: 0.0.0.0:13133
+      file_storage/queue:
+        directory: /var/lib/otelcol/queue
+        create_directory: true
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:4317
+          http:
+            endpoint: 0.0.0.0:4318
+    processors:
+      memory_limiter:
+        check_interval: 1s
+        limit_percentage: 80
+        spike_limit_percentage: 25
+      # 에러·느린 트레이스는 모두 남기고, 정상 트레이스는 20%만 남긴다
+      tail_sampling:
+        decision_wait: 10s
+        num_traces: 50000
+        expected_new_traces_per_sec: 200
+        policies:
+          - name: keep-errors
+            type: status_code
+            status_code:
+              status_codes: [ERROR]
+          - name: keep-slow
+            type: latency
+            latency:
+              threshold_ms: 300
+          - name: baseline
+            type: probabilistic
+            probabilistic:
+              sampling_percentage: 20
+      # 카디널리티 가드: 메트릭 레이블로 들어오면 시계열이 폭발하는 속성을 지운다
+      attributes/drop-high-cardinality:
+        actions:
+          - key: url.full
+            action: delete
+          - key: http.target
+            action: delete
+          - key: user_agent.original
+            action: delete
+      batch:
+        send_batch_size: 2048
+        timeout: 2s
+    exporters:
+      otlp/tempo:
+        endpoint: tempo.observability.svc.cluster.local:4317
+        tls:
+          insecure: true
+        sending_queue:
+          enabled: true
+          storage: file_storage/queue
+        retry_on_failure:
+          enabled: true
+          max_elapsed_time: 10m
+      prometheusremotewrite:
+        endpoint: http://kps-prometheus.observability.svc.cluster.local:9090/api/v1/write
+        resource_to_telemetry_conversion:
+          enabled: false   # 리소스 속성 전체를 레이블로 붙이면 카디널리티가 커진다. 대신 job/instance와 target_info를 쓴다
+        retry_on_failure:
+          enabled: true
+      otlphttp/loki:
+        endpoint: http://loki.observability.svc.cluster.local:3100/otlp
+        sending_queue:
+          enabled: true
+          storage: file_storage/queue
+        retry_on_failure:
+          enabled: true
+    service:
+      extensions: [health_check, file_storage/queue]
+      telemetry:
+        metrics:
+          readers:
+            - pull:
+                exporter:
+                  prometheus:
+                    host: 0.0.0.0
+                    port: 8888
+      pipelines:
+        traces:
+          receivers: [otlp]
+          processors: [memory_limiter, tail_sampling, batch]
+          exporters: [otlp/tempo]
+        metrics:
+          receivers: [otlp]
+          processors: [memory_limiter, attributes/drop-high-cardinality, batch]
+          exporters: [prometheusremotewrite]
+        logs:
+          receivers: [otlp]
+          processors: [memory_limiter, batch]
+          exporters: [otlphttp/loki]

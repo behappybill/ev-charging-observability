@@ -1,0 +1,52 @@
+# Sloth SLO 정의. `make slo`가 이 파일로 PrometheusRule(기록 규칙 + 멀티 윈도우 burn-rate 알림)을 만든다.
+# SLI는 무코드 계측이 내는 표준 메트릭 http.server.request.duration(초)에서 바로 계산한다.
+# → 서비스 팀이 메트릭 코드를 따로 쓰지 않아도 SLO를 가질 수 있다.
+apiVersion: sloth.slok.dev/v1
+kind: PrometheusServiceLevel
+metadata:
+  name: payment-service
+  namespace: observability
+spec:
+  service: payment-service
+  labels:
+    owner: platform-team
+    tier: "1"
+  slos:
+    - name: approve-availability
+      objective: 99.5
+      description: "결제 승인(POST /payments) 요청의 99.5%가 5xx 없이 응답한다 (30일)"
+      sli:
+        events:
+          errorQuery: sum(rate(http_server_request_duration_seconds_count{job=~"(.*/)?payment-service",http_route="/payments",http_response_status_code=~"5.."}[{{.window}}]))
+          totalQuery: sum(rate(http_server_request_duration_seconds_count{job=~"(.*/)?payment-service",http_route="/payments"}[{{.window}}]))
+      alerting:
+        name: PaymentApproveAvailabilityBurn
+        labels:
+          team: platform
+        annotations:
+          summary: "결제 승인 에러 예산이 빠르게 줄고 있음"
+          runbook: "docs/run-guide.md#장애-시나리오"
+        pageAlert:
+          labels: { severity: critical }
+        ticketAlert:
+          labels: { severity: warning }
+    - name: approve-latency
+      objective: 99
+      description: "결제 승인 요청의 99%가 250ms 안에 응답한다 (30일)"
+      sli:
+        events:
+          errorQuery: |
+            sum(rate(http_server_request_duration_seconds_count{job=~"(.*/)?payment-service",http_route="/payments"}[{{.window}}]))
+            -
+            sum(rate(http_server_request_duration_seconds_bucket{job=~"(.*/)?payment-service",http_route="/payments",le="0.25"}[{{.window}}]))
+          totalQuery: sum(rate(http_server_request_duration_seconds_count{job=~"(.*/)?payment-service",http_route="/payments"}[{{.window}}]))
+      alerting:
+        name: PaymentApproveLatencyBurn
+        labels:
+          team: platform
+        annotations:
+          summary: "결제 승인 지연 SLO 에러 예산이 빠르게 줄고 있음"
+        pageAlert:
+          labels: { severity: critical }
+        ticketAlert:
+          labels: { severity: warning }

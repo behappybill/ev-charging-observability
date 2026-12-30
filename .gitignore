@@ -1,0 +1,6 @@
+.smoke/
+node_modules/
+dist/
+build/
+.gradle/
+.DS_Store

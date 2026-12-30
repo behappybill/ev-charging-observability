@@ -1,0 +1,73 @@
+# Prometheus + Alertmanager + Grafana. 릴리스 이름을 kps로 고정해서 서비스 이름을 예측 가능하게 둔다.
+fullnameOverride: kps
+
+prometheus:
+  prometheusSpec:
+    # Collector gateway가 OTLP 메트릭을 remote write로 밀어 넣는다
+    enableRemoteWriteReceiver: true
+    # 메트릭에서 트레이스로 바로 넘어가기 위한 exemplar 저장
+    enableFeatures: [exemplar-storage]
+    retention: 2d
+    # 어떤 네임스페이스의 ServiceMonitor, PrometheusRule이든 수집한다 (Sloth가 만든 규칙 포함)
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    resources:
+      requests: { cpu: 200m, memory: 512Mi }
+      limits: { memory: 2Gi }
+
+alertmanager:
+  alertmanagerSpec:
+    resources:
+      requests: { cpu: 20m, memory: 64Mi }
+
+# k3d에서는 컨트롤 플레인 컴포넌트를 따로 긁을 수 없으니 끈다
+kubeEtcd: { enabled: false }
+kubeScheduler: { enabled: false }
+kubeControllerManager: { enabled: false }
+kubeProxy: { enabled: false }
+
+grafana:
+  adminPassword: admin   # 로컬 실습용. 공개 환경에서는 Secret으로 바꾼다.
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: ALL
+    datasources:
+      # Prometheus 패널의 exemplar 점을 누르면 Tempo 트레이스로 이동
+      exemplarTraceIdDestinations:
+        datasourceUid: tempo
+        traceIdLabelName: trace_id
+  additionalDataSources:
+    - name: Tempo
+      uid: tempo
+      type: tempo
+      access: proxy
+      url: http://tempo.observability.svc.cluster.local:3200
+      jsonData:
+        tracesToLogsV2:
+          datasourceUid: loki
+          filterByTraceID: true
+          spanStartTimeShift: "-5m"
+          spanEndTimeShift: "5m"
+        tracesToMetrics:
+          datasourceUid: prometheus
+        serviceMap:
+          datasourceUid: prometheus
+        nodeGraph:
+          enabled: true
+    - name: Loki
+      uid: loki
+      type: loki
+      access: proxy
+      url: http://loki.observability.svc.cluster.local:3100
+      jsonData:
+        derivedFields:
+          # OTLP로 들어온 로그의 trace_id(structured metadata)를 Tempo 링크로
+          - name: TraceID
+            matcherType: label
+            matcherRegex: trace_id
+            datasourceUid: tempo
+            url: "$${__value.raw}"

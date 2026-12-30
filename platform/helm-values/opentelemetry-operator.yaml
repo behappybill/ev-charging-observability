@@ -1,0 +1,11 @@
+# OTel Operator: Collector를 CR로 관리하고, 어노테이션 한 줄로 앱에 자동 계측을 주입한다.
+manager:
+  collectorImage:
+    # tail_sampling, k8sattributes, file_storage 등 contrib 컴포넌트가 필요하다
+    repository: otel/opentelemetry-collector-contrib
+admissionWebhooks:
+  # 로컬에서는 cert-manager 없이 차트가 인증서를 만든다
+  certManager:
+    enabled: false
+  autoGenerateCert:
+    enabled: true

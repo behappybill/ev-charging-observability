@@ -1,0 +1,12 @@
+# 맥북(M1 Pro 32GB) 기준 로컬 클러스터. 서버 1대 + 워커 2대로 DaemonSet(노드별 agent)이 여러 노드에 뜨는 모습을 보여준다.
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: obs-lab
+servers: 1
+agents: 2
+options:
+  k3s:
+    extraArgs:
+      - arg: --disable=traefik   # 인그레스는 쓰지 않고 port-forward로 접속한다
+        nodeFilters: [server:*]

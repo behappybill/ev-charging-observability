@@ -1,0 +1,35 @@
+# 무코드 계측 설정. 이 네임스페이스의 파드에 inject-java / inject-nodejs 어노테이션만 달면
+# Operator가 init 컨테이너로 에이전트를 넣고 환경 변수를 채운다. 앱 코드와 이미지에는 OTel 의존성이 없다.
+apiVersion: opentelemetry.io/v1alpha1
+kind: Instrumentation
+metadata:
+  name: default
+  namespace: apps
+spec:
+  exporter:
+    endpoint: http://otel-agent-collector.observability.svc.cluster.local:4318
+  propagators: [tracecontext, baggage]
+  sampler:
+    # 앱에서는 전부 보내고, 버릴지는 gateway 테일 샘플링이 결정한다
+    type: parentbased_traceidratio
+    argument: "1"
+  java:
+    # 로컬 스모크 테스트(make smoke)로 Spring Boot 4.2와 함께 확인한 에이전트 버전에 맞춘다
+    image: ghcr.io/open-telemetry/opentelemetry-operator/autoinstrumentation-java:2.34.0
+    env:
+      - name: OTEL_EXPORTER_OTLP_PROTOCOL
+        value: http/protobuf
+      - name: OTEL_METRIC_EXPORT_INTERVAL
+        value: "15000"
+  nodejs:
+    env:
+      - name: OTEL_EXPORTER_OTLP_PROTOCOL
+        value: http/protobuf
+      - name: OTEL_METRIC_EXPORT_INTERVAL
+        value: "15000"
+      # Java와 같은 이름·단위(http.server.request.duration, 초)의 메트릭을 내도록 안정 시맨틱 컨벤션 사용
+      - name: OTEL_SEMCONV_STABILITY_OPT_IN
+        value: http
+      # 의미 없는 저수준 스팬(소켓, DNS)을 줄인다
+      - name: OTEL_NODE_DISABLED_INSTRUMENTATIONS
+        value: net,dns

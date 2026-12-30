@@ -1,0 +1,28 @@
+# 사용자 여정 기준 SLO: 충전 종료(StopTransaction) 요청이 성공해야 사용자가 결제까지 끝낸다.
+apiVersion: sloth.slok.dev/v1
+kind: PrometheusServiceLevel
+metadata:
+  name: charging-service
+  namespace: observability
+spec:
+  service: charging-service
+  labels:
+    owner: platform-team
+  slos:
+    - name: stop-session-availability
+      objective: 99.5
+      description: "충전 종료 요청의 99.5%가 5xx 없이 끝난다 (30일)"
+      sli:
+        events:
+          errorQuery: sum(rate(http_server_request_duration_seconds_count{job=~"(.*/)?charging-service",http_route="/sessions/:id/stop",http_response_status_code=~"5.."}[{{.window}}]))
+          totalQuery: sum(rate(http_server_request_duration_seconds_count{job=~"(.*/)?charging-service",http_route="/sessions/:id/stop"}[{{.window}}]))
+      alerting:
+        name: ChargingStopAvailabilityBurn
+        labels:
+          team: platform
+        annotations:
+          summary: "충전 종료 에러 예산이 빠르게 줄고 있음"
+        pageAlert:
+          labels: { severity: critical }
+        ticketAlert:
+          labels: { severity: warning }

@@ -1,0 +1,20 @@
+# Tempo 단일 바이너리. 로컬 실습이라 저장은 로컬 디스크, 보관 24시간.
+tempo:
+  retention: 24h
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4317
+        http:
+          endpoint: 0.0.0.0:4318
+  # 트레이스에서 서비스 그래프 메트릭을 만들어 Prometheus로 보낸다 (Grafana 서비스 맵)
+  metricsGenerator:
+    enabled: true
+    remoteWriteUrl: http://kps-prometheus.observability.svc.cluster.local:9090/api/v1/write
+  overrides:
+    defaults:
+      metrics_generator:
+        processors: [service-graphs]
+persistence:
+  enabled: false
